@@ -58,6 +58,20 @@ jobs:
           assert len(b['variables']) == 2 and all(v and '\n' not in v and v == v.strip() for v in b['variables']), b
           assert 'web "one"/two' in b['variables'][0], b
           P
+      - name: A long list of names that are not ASCII ends at a whole name
+        run: |
+          [ "${{ matrix.tool }}" = wget ] && extra=--use-wget
+          for shift in x xx xxx xxxx; do
+            names="$shift"; i=0; while [ $i -lt 40 ]; do names="$names موقع$i.مصر"; i=$((i+1)); done
+            for lang in C.UTF-8 C; do
+              LC_ALL=$lang ${{ matrix.shell }} ./acme.sh --set-notify --notify-hook arabybot --notify-source "$names" --insecure $extra 2>&1 | grep "arabybot send success"
+              python3 - <<'P'
+          import json, re
+          b = json.load(open('got.json'))['body']; assert 'variables' in b, b
+          v = b['variables'][0]; print(len(v), len(v.encode()), v[-24:]); assert '\ufffd' not in v and re.search(r'موقع\d+\.مصر$', v), v
+          P
+            done
+          done
       - name: The saved settings are enough, and a wrong key is an error
         run: |
           [ "${{ matrix.tool }}" = wget ] && extra=--use-wget
