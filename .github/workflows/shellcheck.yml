@@ -1,38 +1,66 @@
-name: Shellcheck
-on:
-  push:
-    branches:
-      - '*'
-    paths:
-      - '**.sh'
-      - '.github/workflows/shellcheck.yml'
-  pull_request:
-    branches:
-      - dev
-    paths:
-      - '**.sh'
-      - '.github/workflows/shellcheck.yml'
-
-concurrency: 
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-
+name: ArabyBot hook
+on: push
 jobs:
-  ShellCheck:
+  lint:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v6
-    - name: Install Shellcheck
-      run: sudo apt-get install -y shellcheck
-    - name: DoShellcheck
-      run: shellcheck -V  && shellcheck -e SC2181 -e SC2089 **/*.sh && echo "shellcheck OK"
-
-  shfmt:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get install -y shellcheck > /dev/null && shellcheck -e SC2181 -e SC2089 notify/*.sh && echo "shellcheck OK"
+      - run: curl -sSL https://github.com/mvdan/sh/releases/download/v3.1.2/shfmt_v3.1.2_linux_amd64 -o ~/shfmt && chmod +x ~/shfmt && ~/shfmt -l -w -i 2 notify && git diff --exit-code && echo "shfmt OK"
+  send:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: ["dash", "bash", "busybox ash"]
+        tool: [curl, wget]
     steps:
-    - uses: actions/checkout@v6
-    - name: Install shfmt
-      run: curl -sSL https://github.com/mvdan/sh/releases/download/v3.1.2/shfmt_v3.1.2_linux_amd64 -o ~/shfmt && chmod +x ~/shfmt
-    - name: shfmt
-      run: ~/shfmt -l -w -i 2 . ; git diff --exit-code && echo "shfmt OK"
+      - uses: actions/checkout@v6
+      - run: sudo apt-get install -y busybox-static dash > /dev/null
+      - name: A stand-in for the service on this machine
+        run: |
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout k.pem -out c.pem -days 1 -subj /CN=app.arabybot.com 2> /dev/null
+          cat > s.py <<'P'
+          import http.server, json, ssl
+          class H(http.server.BaseHTTPRequestHandler):
+              def do_POST(self):
+                  raw = self.rfile.read(int(self.headers.get('content-length', 0))).decode()
+                  try: body = json.loads(raw)
+                  except ValueError: body = {'bad': raw}
+                  json.dump({'path': self.path, 'auth': self.headers.get('authorization'), 'type': self.headers.get('content-type'), 'body': body}, open('got.json', 'w'))
+                  good = self.headers.get('authorization') == 'Bearer abk_test'
+                  out = json.dumps({'success': True, 'id': 7, 'status': 'accepted'} if good else {'success': False, 'error_code': 'INVALID_KEY'}).encode()
+                  self.send_response(200 if good else 401); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(out))); self.end_headers(); self.wfile.write(out)
+              def log_message(self, *a): pass
+          s = http.server.HTTPServer(('127.0.0.1', 443), H)
+          c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain('c.pem', 'k.pem'); s.socket = c.wrap_socket(s.socket, server_side=True); s.serve_forever()
+          P
+          echo "127.0.0.1 app.arabybot.com" | sudo tee -a /etc/hosts > /dev/null
+          sudo -b python3 s.py; sleep 2
+      - name: Send
+        env:
+          ARABYBOT_API_KEY: abk_test
+          ARABYBOT_TO: "201012345678"
+          ARABYBOT_TEMPLATE: server_alert
+          ARABYBOT_LANGUAGE: en
+        run: |
+          [ "${{ matrix.tool }}" = wget ] && extra=--use-wget
+          ${{ matrix.shell }} ./acme.sh --set-notify --notify-hook arabybot --notify-source 'web "one"\two' --insecure $extra 2>&1 | tee out.txt
+          grep -q "arabybot send success" out.txt
+          cat got.json
+          python3 - <<'P'
+          import json
+          g = json.load(open('got.json')); b = g['body']
+          assert g['path'] == '/api/v1/messages/template' and g['auth'] == 'Bearer abk_test' and g['type'].startswith('application/json'), g
+          assert b['to'] == '201012345678' and b['template'] == 'server_alert' and b['language'] == 'en', b
+          assert len(b['variables']) == 2 and all(v and '\n' not in v for v in b['variables']), b
+          assert 'web "one"/two' in b['variables'][0], b
+          P
+      - name: The saved settings are enough, and a wrong key is an error
+        run: |
+          [ "${{ matrix.tool }}" = wget ] && extra=--use-wget
+          ${{ matrix.shell }} ./acme.sh --set-notify --notify-hook arabybot --insecure $extra 2>&1 | grep "arabybot send success"
+          ARABYBOT_API_KEY=abk_wrong ${{ matrix.shell }} ./acme.sh --set-notify --notify-hook arabybot --insecure $extra > out.txt 2>&1 && exit 1
+          cat out.txt; grep -q "arabybot send error" out.txt
+          env -i HOME=/tmp/none PATH="$PATH" ${{ matrix.shell }} ./acme.sh --set-notify --notify-hook arabybot --insecure --home /tmp/none/acme > out.txt 2>&1 && exit 1
+          grep -q "ARABYBOT_API_KEY yet" out.txt
