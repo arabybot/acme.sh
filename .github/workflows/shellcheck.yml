@@ -14,6 +14,7 @@ jobs:
       matrix:
         shell: ["dash", "bash", "busybox ash"]
         tool: [curl, wget]
+        exclude: [{shell: "busybox ash", tool: wget}]
     steps:
       - uses: actions/checkout@v6
       - run: sudo apt-get install -y busybox-static dash > /dev/null
@@ -65,3 +66,13 @@ jobs:
           cat out.txt; grep -q "arabybot send error" out.txt
           mkdir -p /tmp/none/acme; env -i HOME=/tmp/none PATH="$PATH" ${{ matrix.shell }} ./acme.sh --set-notify --notify-hook arabybot --insecure --home /tmp/none/acme > out.txt 2>&1 && exit 1
           grep -q "ARABYBOT_API_KEY yet" out.txt
+  why:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get install -y busybox-static > /dev/null; mkdir -p ~/.acme.sh; busybox | head -1; wget --version | head -1
+      - name: BusyBox's own wget with the same options, no hook involved
+        run: |
+          busybox ash -c 'wget --help 2>&1 | head -2; for h in "" "X-A: b"; do echo "header [$h]"; wget -S -O - --user-agent=x --header "$h" --post-data=a=b https://httpbingo.org/post 2>&1 | head -5; done' || true
+      - name: Another hook that is already in the project, the same shell and wget
+        run: HEALTHCHECKS_URL=https://hc-ping.com/none busybox ash ./acme.sh --set-notify --notify-hook healthchecks --use-wget 2>&1 | tail -5 || true
