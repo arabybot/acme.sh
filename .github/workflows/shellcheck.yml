@@ -44,6 +44,7 @@ jobs:
           ARABYBOT_TEMPLATE: server_alert
           ARABYBOT_LANGUAGE: en
         run: |
+          mkdir -p ~/.acme.sh
           [ "${{ matrix.tool }}" = wget ] && extra=--use-wget
           ${{ matrix.shell }} ./acme.sh --set-notify --notify-hook arabybot --notify-source 'web "one"\two' --insecure $extra 2>&1 | tee out.txt
           grep -q "arabybot send success" out.txt
@@ -53,7 +54,7 @@ jobs:
           g = json.load(open('got.json')); b = g['body']
           assert g['path'] == '/api/v1/messages/template' and g['auth'] == 'Bearer abk_test' and g['type'].startswith('application/json'), g
           assert b['to'] == '201012345678' and b['template'] == 'server_alert' and b['language'] == 'en', b
-          assert len(b['variables']) == 2 and all(v and '\n' not in v for v in b['variables']), b
+          assert len(b['variables']) == 2 and all(v and '\n' not in v and v == v.strip() for v in b['variables']), b
           assert 'web "one"/two' in b['variables'][0], b
           P
       - name: The saved settings are enough, and a wrong key is an error
@@ -62,5 +63,5 @@ jobs:
           ${{ matrix.shell }} ./acme.sh --set-notify --notify-hook arabybot --insecure $extra 2>&1 | grep "arabybot send success"
           ARABYBOT_API_KEY=abk_wrong ${{ matrix.shell }} ./acme.sh --set-notify --notify-hook arabybot --insecure $extra > out.txt 2>&1 && exit 1
           cat out.txt; grep -q "arabybot send error" out.txt
-          env -i HOME=/tmp/none PATH="$PATH" ${{ matrix.shell }} ./acme.sh --set-notify --notify-hook arabybot --insecure --home /tmp/none/acme > out.txt 2>&1 && exit 1
+          mkdir -p /tmp/none/acme; env -i HOME=/tmp/none PATH="$PATH" ${{ matrix.shell }} ./acme.sh --set-notify --notify-hook arabybot --insecure --home /tmp/none/acme > out.txt 2>&1 && exit 1
           grep -q "ARABYBOT_API_KEY yet" out.txt

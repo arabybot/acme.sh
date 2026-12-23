@@ -70,6 +70,6 @@ arabybot_send() {
 # A template variable is a single line without tabs, and it cannot be empty.
 #text max_length
 _arabybot_value() {
-  _value="$(printf "%s\n" "$1" | tr '\r\n\t\\' '   /' | sed 's/  */ /g;s/^ //;s/ $//' | cut -c "1-$2" | _json_encode)"
+  _value="$(printf "%s\n" "$1" | tr '\r\n\t\134' '   /' | sed 's/  */ /g;s/^ //;s/ $//' | cut -c "1-$2" | _json_encode | sed 's/\\n$//')"
   printf "%s" "${_value:--}"
 }
